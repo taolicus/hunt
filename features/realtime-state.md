@@ -36,7 +36,7 @@ subscribers are dropped rather than blocking the hub. A keep-alive comment is
 written every 15 seconds.
 
 The embedded page renders a square canvas with a DOM joystick outside it. The
-viewport spans 16 grid cells (6.4 world units) and follows the local player:
+viewport spans 32 grid cells (12.8 world units) and follows the local player:
 the camera centers on that player and is clamped so the viewport stays inside
 the world. Other players are drawn at their world offsets. Each visible cell is
 filled from the noise field using an indigo-to-purple-to-orange low/high range.
