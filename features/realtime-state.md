@@ -16,7 +16,7 @@ movement does not depend on intent arrival timing.
 
 Each cell has a perlin noise value normalized to `[0,1]` against the field's
 current minimum and maximum, from a seed generated at process start. The field
-has features about eight cells (3.2 world units) across and evolves
+has features about sixteen cells (6.4 world units) across and evolves
 along a time axis: the server resamples it every 250ms with a small step, so the
 pattern changes smoothly and pseudo-randomly over roughly 20 seconds. Each
 snapshot of the field carries all 25,600 values in row-major order.

@@ -25,11 +25,11 @@ import (
 const (
 	cookieName         = "perlin_id"
 	worldCells         = 160
-	cellSize           = 0.4 // world units per grid cell; half the player diameter
+	cellSize           = 0.4                   // world units per grid cell; half the player diameter
 	worldSize          = worldCells * cellSize // 64 world units square
-	playerRadius       = 0.4 // world units; the 0.8-unit diameter spans two cells
-	playerSpeed        = 6   // world units per second
-	noiseFeatureCells  = 8   // grid cells per perlin feature
+	playerRadius       = 0.4                   // world units; the 0.8-unit diameter spans two cells
+	playerSpeed        = 6                     // world units per second
+	noiseFeatureCells  = 16                    // grid cells per perlin feature
 	noiseInterval      = 250 * time.Millisecond
 	noiseTimeStep      = 0.0125 // time-axis units per refresh (~20s per cycle)
 	noiseFullSpeedBand = 0.2    // |value-0.5| at or below this is full speed
