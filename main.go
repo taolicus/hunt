@@ -30,6 +30,8 @@ const (
 	playerRadius      = 0.4 // world units; the 0.8-unit diameter fits inside a cell
 	playerSpeed       = 6   // world units per second
 	noiseFeatureCells = 8   // grid cells per perlin feature
+	noiseInterval     = 250 * time.Millisecond
+	noiseTimeStep     = 0.0125 // time-axis units per refresh (~20s per cycle)
 	tickInterval      = time.Second / 60
 	maxTickStep       = 100 * time.Millisecond
 	intentTimeout     = 500 * time.Millisecond
@@ -65,6 +67,9 @@ type Hub struct {
 	subscribers  map[chan []byte]struct{}
 	cookieSecret []byte
 	noise        []float64
+	noiseSeed    int64
+	noiseZ       float64
+	lastNoise    time.Time
 	lastTick     time.Time
 }
 
@@ -77,12 +82,16 @@ func newHub() (*Hub, error) {
 	if _, err := rand.Read(seedBytes); err != nil {
 		return nil, fmt.Errorf("generate world seed: %w", err)
 	}
+	seed := int64(binary.LittleEndian.Uint64(seedBytes))
+	now := time.Now()
 	return &Hub{
 		players:      make(map[string]*Player),
 		subscribers:  make(map[chan []byte]struct{}),
 		cookieSecret: secret,
-		noise:        generateNoiseGrid(int64(binary.LittleEndian.Uint64(seedBytes))),
-		lastTick:     time.Now(),
+		noise:        generateNoiseGrid(seed, 0),
+		noiseSeed:    seed,
+		lastNoise:    now,
+		lastTick:     now,
 	}, nil
 }
 
@@ -144,7 +153,7 @@ func (h *Hub) ensurePlayer(w http.ResponseWriter, r *http.Request) (string, erro
 	}
 	h.mu.Unlock()
 	if created {
-		h.broadcast()
+		h.broadcast(false)
 	}
 
 	if issued {
@@ -171,7 +180,7 @@ func clamp(value, min, max float64) float64 {
 	return value
 }
 
-// perlin is a seeded 2D gradient-noise generator.
+// perlin is a seeded 3D gradient-noise generator; z is used as a time axis.
 type perlin struct {
 	perm [512]int
 }
@@ -200,47 +209,72 @@ func perlinLerp(a, b, t float64) float64 {
 	return a + t*(b-a)
 }
 
-func perlinGrad(hash int, x, y float64) float64 {
-	switch hash & 3 {
-	case 0:
-		return x + y
-	case 1:
-		return -x + y
-	case 2:
-		return x - y
-	default:
-		return -x - y
+func perlinGrad(hash int, x, y, z float64) float64 {
+	h := hash & 15
+	u := x
+	if h >= 8 {
+		u = y
 	}
+	v := z
+	if h < 4 {
+		v = y
+	} else if h == 12 || h == 14 {
+		v = x
+	}
+	if h&1 != 0 {
+		u = -u
+	}
+	if h&2 != 0 {
+		v = -v
+	}
+	return u + v
 }
 
-func (p *perlin) noise2D(x, y float64) float64 {
+func (p *perlin) noise3D(x, y, z float64) float64 {
 	x0 := math.Floor(x)
 	y0 := math.Floor(y)
+	z0 := math.Floor(z)
 	xi := int(x0) & 255
 	yi := int(y0) & 255
+	zi := int(z0) & 255
 	xf := x - x0
 	yf := y - y0
+	zf := z - z0
 	u := perlinFade(xf)
 	v := perlinFade(yf)
+	w := perlinFade(zf)
 
-	aa := p.perm[p.perm[xi]+yi]
-	ab := p.perm[p.perm[xi]+yi+1]
-	ba := p.perm[p.perm[xi+1]+yi]
-	bb := p.perm[p.perm[xi+1]+yi+1]
-	x1 := perlinLerp(perlinGrad(aa, xf, yf), perlinGrad(ba, xf-1, yf), u)
-	x2 := perlinLerp(perlinGrad(ab, xf, yf-1), perlinGrad(bb, xf-1, yf-1), u)
-	return perlinLerp(x1, x2, v)
+	aa := p.perm[xi] + yi
+	ab := p.perm[xi] + yi + 1
+	ba := p.perm[xi+1] + yi
+	bb := p.perm[xi+1] + yi + 1
+	aaa := p.perm[p.perm[aa]+zi]
+	aba := p.perm[p.perm[ab]+zi]
+	baa := p.perm[p.perm[ba]+zi]
+	bba := p.perm[p.perm[bb]+zi]
+	aab := p.perm[p.perm[aa]+zi+1]
+	abb := p.perm[p.perm[ab]+zi+1]
+	bab := p.perm[p.perm[ba]+zi+1]
+	bbb := p.perm[p.perm[bb]+zi+1]
+
+	x1 := perlinLerp(perlinGrad(aaa, xf, yf, zf), perlinGrad(baa, xf-1, yf, zf), u)
+	x2 := perlinLerp(perlinGrad(aba, xf, yf-1, zf), perlinGrad(bba, xf-1, yf-1, zf), u)
+	y1 := perlinLerp(x1, x2, v)
+	x1 = perlinLerp(perlinGrad(aab, xf, yf, zf-1), perlinGrad(bab, xf-1, yf, zf-1), u)
+	x2 = perlinLerp(perlinGrad(abb, xf, yf-1, zf-1), perlinGrad(bbb, xf-1, yf-1, zf-1), u)
+	y2 := perlinLerp(x1, x2, v)
+	return perlinLerp(y1, y2, w)
 }
 
-// generateNoiseGrid returns one normalized [0,1] perlin value per world cell,
-// row-major from the world's top-left corner.
-func generateNoiseGrid(seed int64) []float64 {
+// generateNoiseGrid returns one normalized [0,1] perlin value per world cell at
+// the given time axis position, row-major from the world's top-left corner.
+func generateNoiseGrid(seed int64, z float64) []float64 {
 	p := newPerlin(seed)
 	raw := make([]float64, worldCells*worldCells)
 	min, max := math.Inf(1), math.Inf(-1)
 	for y := 0; y < worldCells; y++ {
 		for x := 0; x < worldCells; x++ {
-			value := p.noise2D(float64(x)/noiseFeatureCells, float64(y)/noiseFeatureCells)
+			value := p.noise3D(float64(x)/noiseFeatureCells, float64(y)/noiseFeatureCells, z)
 			raw[y*worldCells+x] = value
 			if value < min {
 				min = value
@@ -281,8 +315,8 @@ func (h *Hub) applyIntent(id string, vx, vy float64) {
 	player.lastIntent = time.Now()
 }
 
-// tick advances every player using its latest intent and broadcasts only when
-// at least one position changed.
+// tick advances every player using its latest intent and refreshes the slowly
+// evolving noise field, broadcasting only when either changes.
 func (h *Hub) tick(now time.Time) {
 	h.mu.Lock()
 	step := now.Sub(h.lastTick)
@@ -308,10 +342,18 @@ func (h *Hub) tick(now time.Time) {
 		player.Y = clamp(player.Y+vy*playerSpeed*step.Seconds(), playerRadius, worldSize-playerRadius)
 		moved = moved || player.X != oldX || player.Y != oldY
 	}
+
+	noiseChanged := false
+	if now.Sub(h.lastNoise) >= noiseInterval {
+		h.lastNoise = now
+		h.noiseZ += noiseTimeStep
+		h.noise = generateNoiseGrid(h.noiseSeed, h.noiseZ)
+		noiseChanged = true
+	}
 	h.mu.Unlock()
 
-	if moved {
-		h.broadcast()
+	if moved || noiseChanged {
+		h.broadcast(noiseChanged)
 	}
 }
 
@@ -369,10 +411,10 @@ func (h *Hub) unsubscribe(ch chan []byte) {
 	}
 }
 
-func (h *Hub) broadcast() {
+func (h *Hub) broadcast(includeNoise bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	payload, err := json.Marshal(h.snapshotLocked("", false))
+	payload, err := json.Marshal(h.snapshotLocked("", includeNoise))
 	if err != nil {
 		return
 	}

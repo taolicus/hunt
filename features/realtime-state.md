@@ -14,15 +14,19 @@ are ignored. A 60Hz server tick integrates `speed * min(elapsed, 100ms)` for
 each player with a live intent and clamps the result inside the world, so
 movement does not depend on intent arrival timing.
 
-Each cell has a static perlin noise value normalized to `[0,1]` from a seed
-generated at process start. The field has features about eight cells across and
-is generated once per hub. The initial SSE snapshot carries all 1024 values in
-row-major order; later snapshots omit the static field.
+Each cell has a perlin noise value normalized to `[0,1]` against the field's
+current minimum and maximum, from a seed generated at process start. The field
+has features about eight cells across and evolves
+along a time axis: the server resamples it every 250ms with a small step, so the
+pattern changes smoothly and pseudo-randomly over roughly 20 seconds. Each
+snapshot of the field carries all 1024 values in row-major order.
 
 `GET /events` is an SSE stream. The first `state` event includes `you` and the
 current player list; later `state` events omit `you` and broadcast all
-positions whenever a tick moves a player. Every snapshot carries `worldSize`,
-`cellSize`, and `radius` so the client interprets world coordinates. Slow
+positions whenever a tick moves a player or refreshes the noise field. A
+refresh snapshot also carries the noise array; ordinary movement snapshots omit
+it to stay small. Every snapshot carries `worldSize`, `cellSize`, and `radius`
+so the client interprets world coordinates. Slow
 subscribers are dropped rather than blocking the hub. A keep-alive comment is
 written every 15 seconds.
 
@@ -31,8 +35,8 @@ viewport spans 10 grid cells and follows the local player: the camera centers on
 that player and is clamped so the viewport stays inside the world. Other players
 are drawn at their world offsets. Each visible cell is filled from the noise
 field using an indigo-to-purple-to-orange low/high range, with grid lines and the
-world boundary overlaid. The canvas redraws only when state or canvas size
-changes.
+world boundary overlaid. It replaces the field whenever a snapshot includes one,
+and redraws only when state or canvas size changes.
 The self circle is green and other players are blue. Input uses Pointer Events;
 the joystick recenters and sends a final zero vector on release.
 

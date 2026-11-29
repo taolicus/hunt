@@ -7,8 +7,8 @@ movement. Start only after the noise grid is reviewed.
 ## Scope
 
 - Define the speed response curve around the normalized `[0,1]` cell values.
-- Apply it in the authoritative server tick, with tests for extremes and middle
-  values.
+- Apply it in the authoritative server tick using the hub's current animated
+  field, with tests for extremes and middle values.
 - Update durable feature documentation.
 
 ## Dependencies

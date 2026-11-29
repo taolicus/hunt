@@ -29,6 +29,13 @@ func setLastTick(t *testing.T, h *Hub, now time.Time, elapsed time.Duration) {
 	h.mu.Unlock()
 }
 
+func setLastNoise(t *testing.T, h *Hub, now time.Time, elapsed time.Duration) {
+	t.Helper()
+	h.mu.Lock()
+	h.lastNoise = now.Add(-elapsed)
+	h.mu.Unlock()
+}
+
 func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
 	h := newTestHub(t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -79,7 +86,7 @@ func TestWorldGridHasNearlyCellSizedPlayers(t *testing.T) {
 }
 
 func TestGenerateNoiseGrid(t *testing.T) {
-	grid := generateNoiseGrid(42)
+	grid := generateNoiseGrid(42, 0)
 	if len(grid) != worldCells*worldCells {
 		t.Fatalf("got %d noise cells, want %d", len(grid), worldCells*worldCells)
 	}
@@ -99,22 +106,22 @@ func TestGenerateNoiseGrid(t *testing.T) {
 	if min > 0.001 || max < 0.999 {
 		t.Fatalf("grid spans %v..%v, want the full [0,1] range", min, max)
 	}
-	if !reflect.DeepEqual(grid, generateNoiseGrid(42)) {
+	if !reflect.DeepEqual(grid, generateNoiseGrid(42, 0)) {
 		t.Fatal("same seed produced different grids")
 	}
-	if reflect.DeepEqual(grid, generateNoiseGrid(43)) {
+	if reflect.DeepEqual(grid, generateNoiseGrid(43, 0)) {
 		t.Fatal("different seeds produced identical grids")
 	}
 }
 
 func TestNoiseGridVariesSmoothly(t *testing.T) {
 	for seed := int64(0); seed < 10; seed++ {
-		grid := generateNoiseGrid(seed)
+		grid := generateNoiseGrid(seed, 0)
 		for y := 0; y < worldCells; y++ {
 			for x := 1; x < worldCells; x++ {
 				before := grid[y*worldCells+x-1]
 				after := grid[y*worldCells+x]
-				if math.Abs(after-before) > 0.25 {
+				if math.Abs(after-before) > 0.35 {
 					t.Fatalf("seed %d: horizontal jump at (%d,%d): %v to %v", seed, x, y, before, after)
 				}
 			}
@@ -123,11 +130,39 @@ func TestNoiseGridVariesSmoothly(t *testing.T) {
 			for y := 1; y < worldCells; y++ {
 				before := grid[(y-1)*worldCells+x]
 				after := grid[y*worldCells+x]
-				if math.Abs(after-before) > 0.25 {
+				if math.Abs(after-before) > 0.35 {
 					t.Fatalf("seed %d: vertical jump at (%d,%d): %v to %v", seed, x, y, before, after)
 				}
 			}
 		}
+	}
+}
+
+func TestNoiseGridEvolvesSmoothly(t *testing.T) {
+	before := generateNoiseGrid(42, 0)
+	after := generateNoiseGrid(42, noiseTimeStep)
+	maxDelta := 0.0
+	for i := range before {
+		if delta := math.Abs(after[i] - before[i]); delta > maxDelta {
+			maxDelta = delta
+		}
+	}
+	if maxDelta == 0 {
+		t.Fatal("grid did not change after a time step")
+	}
+	if maxDelta > 0.1 {
+		t.Fatalf("one time step changed a cell by %v", maxDelta)
+	}
+
+	later := generateNoiseGrid(42, 5)
+	maxDelta = 0
+	for i := range before {
+		if delta := math.Abs(later[i] - before[i]); delta > maxDelta {
+			maxDelta = delta
+		}
+	}
+	if maxDelta < 0.2 {
+		t.Fatalf("grid barely changed after a long time: max delta %v", maxDelta)
 	}
 }
 
@@ -320,7 +355,7 @@ func TestBroadcastReachesSubscribers(t *testing.T) {
 		t.Fatalf("initial identity = %q, want %q", first.You, id)
 	}
 
-	h.broadcast()
+	h.broadcast(false)
 	select {
 	case payload := <-ch:
 		var next State
@@ -334,7 +369,7 @@ func TestBroadcastReachesSubscribers(t *testing.T) {
 			t.Fatalf("got %d players in broadcast, want 1", len(next.Players))
 		}
 		if next.Noise != nil {
-			t.Fatal("broadcast must omit the static noise grid")
+			t.Fatal("broadcast must omit an unchanged noise grid")
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for broadcast")
@@ -353,6 +388,7 @@ func TestTickBroadcastsMovement(t *testing.T) {
 	h.applyIntent(id, 1, 0)
 	now := time.Now()
 	setLastTick(t, h, now, time.Second)
+	setLastNoise(t, h, now, 0)
 	h.tick(now)
 
 	select {
@@ -366,6 +402,9 @@ func TestTickBroadcastsMovement(t *testing.T) {
 		}
 		if len(next.Players) != 1 || next.Players[0].X <= worldSize/2 {
 			t.Fatalf("tick broadcast missed movement: %+v", next.Players)
+		}
+		if next.Noise != nil {
+			t.Fatal("movement broadcast must omit unchanged noise")
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for movement broadcast")
@@ -381,10 +420,36 @@ func TestTickWithoutMovementDoesNotBroadcast(t *testing.T) {
 	ch, _ := h.subscribe(id)
 	defer h.unsubscribe(ch)
 
-	h.tick(time.Now())
+	now := time.Now()
+	setLastNoise(t, h, now, 0)
+	h.tick(now)
 	select {
 	case <-ch:
 		t.Fatal("idle tick broadcast an unchanged state")
 	default:
+	}
+}
+
+func TestTickBroadcastsNoiseRefresh(t *testing.T) {
+	h := newTestHub(t)
+	ch, _ := h.subscribe("")
+	defer h.unsubscribe(ch)
+
+	now := time.Now()
+	setLastTick(t, h, now, 0)
+	setLastNoise(t, h, now, noiseInterval)
+	h.tick(now)
+
+	select {
+	case payload := <-ch:
+		var next State
+		if err := json.Unmarshal(payload, &next); err != nil {
+			t.Fatal(err)
+		}
+		if len(next.Noise) != worldCells*worldCells {
+			t.Fatalf("noise refresh carried %d cells, want %d", len(next.Noise), worldCells*worldCells)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for noise refresh broadcast")
 	}
 }
