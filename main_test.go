@@ -20,6 +20,13 @@ func newTestHub(t *testing.T) *Hub {
 	return h
 }
 
+func setLastTick(t *testing.T, h *Hub, now time.Time, elapsed time.Duration) {
+	t.Helper()
+	h.mu.Lock()
+	h.lastTick = now.Add(-elapsed)
+	h.mu.Unlock()
+}
+
 func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
 	h := newTestHub(t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -57,17 +64,17 @@ func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
 	}
 }
 
-func TestApplyIntentMovesAndClamps(t *testing.T) {
+func TestTickMovesAndClamps(t *testing.T) {
 	h := newTestHub(t)
 	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	h.mu.Lock()
-	h.players[id].lastIntent = time.Now().Add(-time.Second)
-	h.mu.Unlock()
 	h.applyIntent(id, 1, 0)
+	now := time.Now()
+	setLastTick(t, h, now, time.Second)
+	h.tick(now)
 	h.mu.Lock()
 	x := h.players[id].X
 	h.mu.Unlock()
@@ -75,17 +82,42 @@ func TestApplyIntentMovesAndClamps(t *testing.T) {
 		t.Fatalf("player did not move right: x=%v", x)
 	}
 
+	h.applyIntent(id, 1, 1)
 	h.mu.Lock()
 	h.players[id].X, h.players[id].Y = 0.99, 0.99
-	h.players[id].lastIntent = time.Now().Add(-time.Second)
 	h.mu.Unlock()
-	h.applyIntent(id, 1, 1)
+	now = time.Now()
+	setLastTick(t, h, now, time.Second)
+	h.tick(now)
 	h.mu.Lock()
 	gotX, gotY := h.players[id].X, h.players[id].Y
 	h.mu.Unlock()
 	limit := 1 - playerRadius
 	if gotX != limit || gotY != limit {
 		t.Fatalf("expected clamp at %v, got x=%v y=%v", limit, gotX, gotY)
+	}
+}
+
+func TestTickIgnoresStaleIntent(t *testing.T) {
+	h := newTestHub(t)
+	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.applyIntent(id, 1, 0)
+	h.mu.Lock()
+	h.players[id].lastIntent = time.Now().Add(-intentTimeout - time.Second)
+	h.mu.Unlock()
+	now := time.Now()
+	setLastTick(t, h, now, time.Second)
+	h.tick(now)
+
+	h.mu.Lock()
+	x := h.players[id].X
+	h.mu.Unlock()
+	if x != 0.5 {
+		t.Fatalf("stale intent moved player: x=%v", x)
 	}
 }
 
@@ -107,6 +139,9 @@ func TestIntentEndpointMovesPlayer(t *testing.T) {
 	if !ok {
 		t.Fatal("intent response set an invalid identity cookie")
 	}
+	now := time.Now()
+	setLastTick(t, h, now, time.Second)
+	h.tick(now)
 	h.mu.Lock()
 	x := h.players[id].X
 	h.mu.Unlock()
@@ -223,5 +258,53 @@ func TestBroadcastReachesSubscribers(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for broadcast")
+	}
+}
+
+func TestTickBroadcastsMovement(t *testing.T) {
+	h := newTestHub(t)
+	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := h.subscribe(id)
+	defer h.unsubscribe(ch)
+
+	h.applyIntent(id, 1, 0)
+	now := time.Now()
+	setLastTick(t, h, now, time.Second)
+	h.tick(now)
+
+	select {
+	case payload := <-ch:
+		var next State
+		if err := json.Unmarshal(payload, &next); err != nil {
+			t.Fatal(err)
+		}
+		if next.You != "" {
+			t.Fatal("tick broadcast must not carry a per-client identity")
+		}
+		if len(next.Players) != 1 || next.Players[0].X <= 0.5 {
+			t.Fatalf("tick broadcast missed movement: %+v", next.Players)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for movement broadcast")
+	}
+}
+
+func TestTickWithoutMovementDoesNotBroadcast(t *testing.T) {
+	h := newTestHub(t)
+	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := h.subscribe(id)
+	defer h.unsubscribe(ch)
+
+	h.tick(time.Now())
+	select {
+	case <-ch:
+		t.Fatal("idle tick broadcast an unchanged state")
+	default:
 	}
 }

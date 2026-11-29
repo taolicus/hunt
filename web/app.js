@@ -1,5 +1,7 @@
 const canvas = document.getElementById("world");
 const ctx = canvas.getContext("2d");
+const background = document.createElement("canvas");
+const bgCtx = background.getContext("2d");
 const base = document.getElementById("joystick");
 const knob = document.getElementById("knob");
 const status = document.getElementById("status");
@@ -8,6 +10,7 @@ let state = { you: "", players: [], radius: 0.035 };
 let vector = { x: 0, y: 0 };
 let sendTimer = null;
 let pointerId = null;
+let dirty = true;
 const knobRadius = 26;
 
 function resize() {
@@ -16,27 +19,35 @@ function resize() {
   canvas.width = Math.round(size * dpr);
   canvas.height = Math.round(size * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  background.width = canvas.width;
+  background.height = canvas.height;
+  bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawGrid(size);
+  dirty = true;
+}
+
+function drawGrid(size) {
+  bgCtx.fillStyle = "#111827";
+  bgCtx.fillRect(0, 0, size, size);
+
+  bgCtx.strokeStyle = "#1f2937";
+  bgCtx.lineWidth = 1;
+  for (let i = 1; i < 8; i++) {
+    const at = (size * i) / 8;
+    bgCtx.beginPath();
+    bgCtx.moveTo(at, 0);
+    bgCtx.lineTo(at, size);
+    bgCtx.stroke();
+    bgCtx.beginPath();
+    bgCtx.moveTo(0, at);
+    bgCtx.lineTo(size, at);
+    bgCtx.stroke();
+  }
 }
 
 function draw() {
   const size = canvas.clientWidth;
-  ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = "#111827";
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.strokeStyle = "#1f2937";
-  ctx.lineWidth = 1;
-  for (let i = 1; i < 8; i++) {
-    const at = (size * i) / 8;
-    ctx.beginPath();
-    ctx.moveTo(at, 0);
-    ctx.lineTo(at, size);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, at);
-    ctx.lineTo(size, at);
-    ctx.stroke();
-  }
+  ctx.drawImage(background, 0, 0, size, size);
 
   const radius = state.radius * size;
   for (const player of state.players) {
@@ -51,7 +62,10 @@ function draw() {
 }
 
 function frame() {
-  draw();
+  if (dirty) {
+    draw();
+    dirty = false;
+  }
   requestAnimationFrame(frame);
 }
 
@@ -71,6 +85,7 @@ events.addEventListener("state", (event) => {
   if (next.you) state.you = next.you;
   if (next.players) state.players = next.players;
   if (next.radius) state.radius = next.radius;
+  dirty = true;
 });
 
 function updateVector(event) {

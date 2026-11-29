@@ -24,7 +24,9 @@ const (
 	cookieName    = "perlin_id"
 	playerRadius  = 0.035
 	playerSpeed   = 0.35 // normalized canvas units per second
-	maxIntentStep = 100 * time.Millisecond
+	tickInterval  = time.Second / 60
+	maxTickStep   = 100 * time.Millisecond
+	intentTimeout = 500 * time.Millisecond
 	channelSize   = 32
 	maxIntentBody = 1024
 )
@@ -37,6 +39,8 @@ type Player struct {
 	X  float64 `json:"x"`
 	Y  float64 `json:"y"`
 
+	intentX    float64
+	intentY    float64
 	lastIntent time.Time
 }
 
@@ -51,6 +55,7 @@ type Hub struct {
 	players      map[string]*Player
 	subscribers  map[chan []byte]struct{}
 	cookieSecret []byte
+	lastTick     time.Time
 }
 
 func newHub() (*Hub, error) {
@@ -62,6 +67,7 @@ func newHub() (*Hub, error) {
 		players:      make(map[string]*Player),
 		subscribers:  make(map[chan []byte]struct{}),
 		cookieSecret: secret,
+		lastTick:     time.Now(),
 	}, nil
 }
 
@@ -159,29 +165,56 @@ func (h *Hub) applyIntent(id string, vx, vy float64) {
 		vy /= magnitude
 	}
 
-	now := time.Now()
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	player, ok := h.players[id]
 	if !ok {
-		h.mu.Unlock()
 		return
 	}
-	step := now.Sub(player.lastIntent)
+	player.intentX = vx
+	player.intentY = vy
+	player.lastIntent = time.Now()
+}
+
+// tick advances every player using its latest intent and broadcasts only when
+// at least one position changed.
+func (h *Hub) tick(now time.Time) {
+	h.mu.Lock()
+	step := now.Sub(h.lastTick)
 	if step < 0 {
 		step = 0
 	}
-	if step > maxIntentStep {
-		step = maxIntentStep
+	if step > maxTickStep {
+		step = maxTickStep
 	}
-	player.lastIntent = now
-	oldX, oldY := player.X, player.Y
-	player.X = clamp(player.X+vx*playerSpeed*step.Seconds(), playerRadius, 1-playerRadius)
-	player.Y = clamp(player.Y+vy*playerSpeed*step.Seconds(), playerRadius, 1-playerRadius)
-	moved := player.X != oldX || player.Y != oldY
+	h.lastTick = now
+	moved := false
+	for _, player := range h.players {
+		vx, vy := player.intentX, player.intentY
+		if age := now.Sub(player.lastIntent); age < 0 || age > intentTimeout {
+			vx, vy = 0, 0
+		}
+		if vx == 0 && vy == 0 {
+			continue
+		}
+
+		oldX, oldY := player.X, player.Y
+		player.X = clamp(player.X+vx*playerSpeed*step.Seconds(), playerRadius, 1-playerRadius)
+		player.Y = clamp(player.Y+vy*playerSpeed*step.Seconds(), playerRadius, 1-playerRadius)
+		moved = moved || player.X != oldX || player.Y != oldY
+	}
 	h.mu.Unlock()
 
 	if moved {
 		h.broadcast()
+	}
+}
+
+func (h *Hub) runTicker() {
+	ticker := time.NewTicker(tickInterval)
+	defer ticker.Stop()
+	for now := range ticker.C {
+		h.tick(now)
 	}
 }
 
@@ -325,6 +358,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	go h.runTicker()
 	webRoot, err := fs.Sub(webFS, "web")
 	if err != nil {
 		log.Fatal(err)
