@@ -26,6 +26,14 @@ movement. Start only after the noise grid is reviewed.
 
 - Run Go build, tests, and vet; smoke-check movement across cells if practical.
 
-## Status
+## Outcome
 
-Awaiting user review of `perlin-noise-grid.md` before implementation.
+The authoritative tick now scales `playerSpeed` by the noise value of the cell
+the player occupies. Full speed applies in `[0.3,0.7]`, a smoothstep ramps to
+zero by `0.15` and `0.85`, and either extreme stops movement. The current
+animated field is read each tick. Existing movement tests pin noise to `0.5` to
+stay deterministic.
+
+- `go build ./...`, `go test ./...`, and `go vet ./...` pass.
+- Unit tests cover the response curve, symmetry, and tick movement at extremes,
+  transition, and middle values.

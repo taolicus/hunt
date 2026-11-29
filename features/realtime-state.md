@@ -21,6 +21,11 @@ along a time axis: the server resamples it every 250ms with a small step, so the
 pattern changes smoothly and pseudo-randomly over roughly 20 seconds. Each
 snapshot of the field carries all 1024 values in row-major order.
 
+Movement speed is scaled by the noise value of the cell the player occupies:
+full speed in `[0.3,0.7]`, a smooth ramp down to zero by `0.15` and `0.85`, and
+no movement at either extreme. The tick reads the current field, so speed
+changes as the field evolves.
+
 `GET /events` is an SSE stream. The first `state` event includes `you` and the
 current player list; later `state` events omit `you` and broadcast all
 positions whenever a tick moves a player or refreshes the noise field. A
@@ -46,5 +51,3 @@ the joystick recenters and sends a final zero vector on release.
 - Idle players are not evicted.
 - There is no client-side interpolation; smoothness depends on frequent SSE
   snapshots arriving while players move.
-- The perlin grid does not affect movement yet; the speed response is pending
-  review.

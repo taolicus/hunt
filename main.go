@@ -23,20 +23,22 @@ import (
 )
 
 const (
-	cookieName        = "perlin_id"
-	worldCells        = 32
-	cellSize          = 1.0 // world units per grid cell
-	worldSize         = worldCells * cellSize
-	playerRadius      = 0.4 // world units; the 0.8-unit diameter fits inside a cell
-	playerSpeed       = 6   // world units per second
-	noiseFeatureCells = 8   // grid cells per perlin feature
-	noiseInterval     = 250 * time.Millisecond
-	noiseTimeStep     = 0.0125 // time-axis units per refresh (~20s per cycle)
-	tickInterval      = time.Second / 60
-	maxTickStep       = 100 * time.Millisecond
-	intentTimeout     = 500 * time.Millisecond
-	channelSize       = 32
-	maxIntentBody     = 1024
+	cookieName         = "perlin_id"
+	worldCells         = 32
+	cellSize           = 1.0 // world units per grid cell
+	worldSize          = worldCells * cellSize
+	playerRadius       = 0.4 // world units; the 0.8-unit diameter fits inside a cell
+	playerSpeed        = 6   // world units per second
+	noiseFeatureCells  = 8   // grid cells per perlin feature
+	noiseInterval      = 250 * time.Millisecond
+	noiseTimeStep      = 0.0125 // time-axis units per refresh (~20s per cycle)
+	noiseFullSpeedBand = 0.2    // |value-0.5| at or below this is full speed
+	noiseStopBand      = 0.35   // |value-0.5| at or above this stops movement
+	tickInterval       = time.Second / 60
+	maxTickStep        = 100 * time.Millisecond
+	intentTimeout      = 500 * time.Millisecond
+	channelSize        = 32
+	maxIntentBody      = 1024
 )
 
 //go:embed web
@@ -295,6 +297,30 @@ func generateNoiseGrid(seed int64, z float64) []float64 {
 	return raw
 }
 
+// noiseSpeedFactor maps a cell's noise value to a movement multiplier: full
+// speed near the middle of the range, falling smoothly to zero at both ends.
+func noiseSpeedFactor(value float64) float64 {
+	if math.IsNaN(value) {
+		return 0
+	}
+	distance := math.Abs(value - 0.5)
+	if distance <= noiseFullSpeedBand {
+		return 1
+	}
+	if distance >= noiseStopBand {
+		return 0
+	}
+	t := (distance - noiseFullSpeedBand) / (noiseStopBand - noiseFullSpeedBand)
+	return 1 - t*t*(3-2*t)
+}
+
+// noiseAt returns the current noise value of the cell containing a world point.
+func (h *Hub) noiseAt(x, y float64) float64 {
+	col := int(clamp(math.Floor(x/cellSize), 0, worldCells-1))
+	row := int(clamp(math.Floor(y/cellSize), 0, worldCells-1))
+	return h.noise[row*worldCells+col]
+}
+
 func (h *Hub) applyIntent(id string, vx, vy float64) {
 	if math.IsNaN(vx) || math.IsNaN(vy) || math.IsInf(vx, 0) || math.IsInf(vy, 0) {
 		return
@@ -338,8 +364,9 @@ func (h *Hub) tick(now time.Time) {
 		}
 
 		oldX, oldY := player.X, player.Y
-		player.X = clamp(player.X+vx*playerSpeed*step.Seconds(), playerRadius, worldSize-playerRadius)
-		player.Y = clamp(player.Y+vy*playerSpeed*step.Seconds(), playerRadius, worldSize-playerRadius)
+		speed := playerSpeed * noiseSpeedFactor(h.noiseAt(player.X, player.Y))
+		player.X = clamp(player.X+vx*speed*step.Seconds(), playerRadius, worldSize-playerRadius)
+		player.Y = clamp(player.Y+vy*speed*step.Seconds(), playerRadius, worldSize-playerRadius)
 		moved = moved || player.X != oldX || player.Y != oldY
 	}
 

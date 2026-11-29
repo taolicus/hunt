@@ -36,6 +36,15 @@ func setLastNoise(t *testing.T, h *Hub, now time.Time, elapsed time.Duration) {
 	h.mu.Unlock()
 }
 
+func setNoise(t *testing.T, h *Hub, value float64) {
+	t.Helper()
+	h.mu.Lock()
+	for i := range h.noise {
+		h.noise[i] = value
+	}
+	h.mu.Unlock()
+}
+
 func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
 	h := newTestHub(t)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -166,8 +175,36 @@ func TestNoiseGridEvolvesSmoothly(t *testing.T) {
 	}
 }
 
+func TestNoiseSpeedFactor(t *testing.T) {
+	for _, value := range []float64{0, 0.1, 0.15, 0.85, 0.9, 1} {
+		if got := noiseSpeedFactor(value); got != 0 {
+			t.Fatalf("factor at %v = %v, want 0", value, got)
+		}
+	}
+	for _, value := range []float64{0.3, 0.4, 0.5, 0.6, 0.7} {
+		if got := noiseSpeedFactor(value); got != 1 {
+			t.Fatalf("factor at %v = %v, want 1", value, got)
+		}
+	}
+
+	previous := noiseSpeedFactor(0.15)
+	for value := 0.15; value <= 0.3001; value += 0.01 {
+		got := noiseSpeedFactor(value)
+		if got < 0 || got > 1 || got < previous-1e-9 {
+			t.Fatalf("factor at %v = %v, out of range or decreasing", value, got)
+		}
+		previous = got
+	}
+	for value := 0.0; value <= 1.0001; value += 0.05 {
+		if got, mirrored := noiseSpeedFactor(value), noiseSpeedFactor(1-value); math.Abs(got-mirrored) > 1e-9 {
+			t.Fatalf("factor is asymmetric at %v: %v vs %v", value, got, mirrored)
+		}
+	}
+}
+
 func TestTickMovesAndClamps(t *testing.T) {
 	h := newTestHub(t)
+	setNoise(t, h, 0.5)
 	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +262,7 @@ func TestTickIgnoresStaleIntent(t *testing.T) {
 
 func TestIntentEndpointMovesPlayer(t *testing.T) {
 	h := newTestHub(t)
+	setNoise(t, h, 0.5)
 	req := httptest.NewRequest(http.MethodPost, "/intent", strings.NewReader(`{"x":1,"y":0}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -378,6 +416,7 @@ func TestBroadcastReachesSubscribers(t *testing.T) {
 
 func TestTickBroadcastsMovement(t *testing.T) {
 	h := newTestHub(t)
+	setNoise(t, h, 0.5)
 	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if err != nil {
 		t.Fatal(err)
@@ -451,5 +490,64 @@ func TestTickBroadcastsNoiseRefresh(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for noise refresh broadcast")
+	}
+}
+
+func TestTickScalesSpeedByNoise(t *testing.T) {
+	h := newTestHub(t)
+	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	setLastNoise(t, h, now, 0)
+
+	tests := []struct {
+		name       string
+		noise      float64
+		wantMoved  bool
+		wantFactor bool
+	}{
+		{"low extreme", 0, false, false},
+		{"high extreme", 1, false, false},
+		{"low stop edge", 0.15, false, false},
+		{"high stop edge", 0.85, false, false},
+		{"transition", 0.25, true, false},
+		{"middle", 0.5, true, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setNoise(t, h, tt.noise)
+			h.mu.Lock()
+			player := h.players[id]
+			player.X, player.Y = worldSize/2, worldSize/2
+			player.intentX, player.intentY = 1, 0
+			player.lastIntent = now
+			h.mu.Unlock()
+
+			setLastTick(t, h, now, 100*time.Millisecond)
+			h.tick(now)
+
+			h.mu.Lock()
+			delta := h.players[id].X - worldSize/2
+			h.mu.Unlock()
+			if !tt.wantMoved {
+				if delta != 0 {
+					t.Fatalf("noise %v moved player by %v, want a stop", tt.noise, delta)
+				}
+				return
+			}
+			if delta <= 0 {
+				t.Fatalf("noise %v did not move player", tt.noise)
+			}
+			want := playerSpeed * noiseSpeedFactor(tt.noise) * 0.1
+			if math.Abs(delta-want) > 1e-9 {
+				t.Fatalf("noise %v moved player by %v, want %v", tt.noise, delta, want)
+			}
+			full := math.Abs(delta-playerSpeed*0.1) < 1e-9
+			if full != tt.wantFactor {
+				t.Fatalf("noise %v full-speed result = %v, want %v", tt.noise, full, tt.wantFactor)
+			}
+		})
 	}
 }
