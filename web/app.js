@@ -106,7 +106,7 @@ function draw() {
   for (const player of state.players) {
     ctx.beginPath();
     ctx.arc(screenX(player.x), screenY(player.y), radius, 0, Math.PI * 2);
-    ctx.fillStyle = player.id === state.you ? "teal" : "#60a5fa";
+    ctx.fillStyle = player.id === state.you ? "#38bdf8" : "#60a5fa";
     ctx.fill();
   }
 }

@@ -45,9 +45,9 @@ default, composited with a blur while players stay sharp. A client toggle
 switches the blur on or off and remembers the preference in local storage. The
 client replaces the field whenever a snapshot includes one, and redraws only when
 state, canvas size, or blur setting changes.
-The self circle is teal and other players are blue; player circles have no
-outline. Input uses Pointer Events; the joystick recenters and sends a final
-zero vector on release.
+The self circle uses the joystick knob colour and other players are blue;
+player circles have no outline. Input uses Pointer Events; the joystick
+recenters and sends a final zero vector on release.
 
 ## Limitations
 
