@@ -1,10 +1,13 @@
 const canvas = document.getElementById("world");
 const ctx = canvas.getContext("2d");
+const background = document.createElement("canvas");
+const bgCtx = background.getContext("2d");
 const base = document.getElementById("joystick");
 const knob = document.getElementById("knob");
 const status = document.getElementById("status");
 
 const viewCells = 10; // grid cells visible across the canvas
+const backgroundBlur = 3; // CSS pixels
 const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
 
 let state = { you: "", players: [], radius: 0.4, worldSize: 32, cellSize: 1, noise: [] };
@@ -35,6 +38,9 @@ function resize() {
   canvas.width = Math.round(size * dpr);
   canvas.height = Math.round(size * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  background.width = canvas.width;
+  background.height = canvas.height;
+  bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   dirty = true;
 }
 
@@ -53,8 +59,8 @@ function draw() {
   const screenX = (worldX) => size / 2 + (worldX - camera.x) * scale;
   const screenY = (worldY) => size / 2 + (worldY - camera.y) * scale;
 
-  ctx.fillStyle = "#111827";
-  ctx.fillRect(0, 0, size, size);
+  bgCtx.fillStyle = "#111827";
+  bgCtx.fillRect(0, 0, size, size);
 
   const cells = Math.round(state.worldSize / state.cellSize);
   const firstCol = Math.max(0, Math.floor((camera.x - viewSpan / 2) / state.cellSize));
@@ -65,12 +71,18 @@ function draw() {
 
   for (let row = firstRow; row < lastRow; row++) {
     for (let col = firstCol; col < lastCol; col++) {
-      ctx.fillStyle = noiseColor(state.noise[row * cells + col]);
+      bgCtx.fillStyle = noiseColor(state.noise[row * cells + col]);
       const left = Math.floor(screenX(col * state.cellSize));
       const top = Math.floor(screenY(row * state.cellSize));
-      ctx.fillRect(left, top, Math.ceil(cellPixels) + 1, Math.ceil(cellPixels) + 1);
+      bgCtx.fillRect(left, top, Math.ceil(cellPixels) + 1, Math.ceil(cellPixels) + 1);
     }
   }
+
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(0, 0, size, size);
+  ctx.filter = `blur(${backgroundBlur}px)`;
+  ctx.drawImage(background, 0, 0, size, size);
+  ctx.filter = "none";
 
   const radius = state.radius * scale;
   for (const player of state.players) {
