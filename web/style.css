@@ -48,6 +48,19 @@ canvas {
   box-shadow: 0 2px 8px #0008;
 }
 
+#blur-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: #94a3b8;
+  user-select: none;
+}
+
+#blur-toggle input {
+  accent-color: #38bdf8;
+}
+
 #status {
   margin: 0;
   font-size: 0.85rem;

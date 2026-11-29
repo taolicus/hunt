@@ -5,10 +5,24 @@ const bgCtx = background.getContext("2d");
 const base = document.getElementById("joystick");
 const knob = document.getElementById("knob");
 const status = document.getElementById("status");
+const blurControl = document.getElementById("blur");
 
 const viewCells = 32; // grid cells visible across the canvas
 const backgroundBlur = 16; // CSS pixels
 const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
+
+let blurEnabled = true;
+try {
+  blurEnabled = localStorage.getItem("blur") !== "off";
+} catch {}
+blurControl.checked = blurEnabled;
+blurControl.addEventListener("change", () => {
+  blurEnabled = blurControl.checked;
+  try {
+    localStorage.setItem("blur", blurEnabled ? "on" : "off");
+  } catch {}
+  dirty = true;
+});
 
 let state = { you: "", players: [], radius: 0.4, worldSize: 64, cellSize: 0.4, noise: [] };
 let camera = { x: state.worldSize / 2, y: state.worldSize / 2 };
@@ -80,9 +94,13 @@ function draw() {
 
   ctx.fillStyle = "#111827";
   ctx.fillRect(0, 0, size, size);
-  ctx.filter = `blur(${backgroundBlur}px)`;
-  ctx.drawImage(background, 0, 0, size, size);
-  ctx.filter = "none";
+  if (blurEnabled) {
+    ctx.filter = `blur(${backgroundBlur}px)`;
+    ctx.drawImage(background, 0, 0, size, size);
+    ctx.filter = "none";
+  } else {
+    ctx.drawImage(background, 0, 0, size, size);
+  }
 
   const radius = state.radius * scale;
   for (const player of state.players) {
