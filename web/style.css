@@ -1,0 +1,55 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+main {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+}
+
+canvas {
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #111827;
+  border: 2px solid #334155;
+  touch-action: none;
+}
+
+#joystick {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  border: 2px solid #475569;
+  border-radius: 50%;
+  background: #1e293b;
+  touch-action: none;
+}
+
+#knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 2px 8px #0008;
+}
+
+#status {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #94a3b8;
+}

@@ -1,0 +1,227 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newTestHub(t *testing.T) *Hub {
+	t.Helper()
+	h, err := newHub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
+	h := newTestHub(t)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	id, err := h.ensurePlayer(rec, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("got %d cookies, want 1", len(cookies))
+	}
+	cookie := cookies[0]
+	if cookie.Name != cookieName || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("unexpected cookie attributes: %+v", cookie)
+	}
+	decoded, ok := h.validPlayerID(cookie.Value)
+	if !ok || decoded != id {
+		t.Fatalf("cookie did not round-trip: got %q, %v", decoded, ok)
+	}
+
+	reuseReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	reuseReq.AddCookie(cookie)
+	reuseRec := httptest.NewRecorder()
+	reuseID, err := h.ensurePlayer(reuseRec, reuseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reuseID != id {
+		t.Fatalf("identity changed: got %q, want %q", reuseID, id)
+	}
+	if got := reuseRec.Result().Cookies(); len(got) != 0 {
+		t.Fatalf("issued %d cookies for an existing identity", len(got))
+	}
+}
+
+func TestApplyIntentMovesAndClamps(t *testing.T) {
+	h := newTestHub(t)
+	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.mu.Lock()
+	h.players[id].lastIntent = time.Now().Add(-time.Second)
+	h.mu.Unlock()
+	h.applyIntent(id, 1, 0)
+	h.mu.Lock()
+	x := h.players[id].X
+	h.mu.Unlock()
+	if x <= 0.5 {
+		t.Fatalf("player did not move right: x=%v", x)
+	}
+
+	h.mu.Lock()
+	h.players[id].X, h.players[id].Y = 0.99, 0.99
+	h.players[id].lastIntent = time.Now().Add(-time.Second)
+	h.mu.Unlock()
+	h.applyIntent(id, 1, 1)
+	h.mu.Lock()
+	gotX, gotY := h.players[id].X, h.players[id].Y
+	h.mu.Unlock()
+	limit := 1 - playerRadius
+	if gotX != limit || gotY != limit {
+		t.Fatalf("expected clamp at %v, got x=%v y=%v", limit, gotX, gotY)
+	}
+}
+
+func TestIntentEndpointMovesPlayer(t *testing.T) {
+	h := newTestHub(t)
+	req := httptest.NewRequest(http.MethodPost, "/intent", strings.NewReader(`{"x":1,"y":0}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.intent(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+	}
+
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("intent response did not set an identity cookie")
+	}
+	id, ok := h.validPlayerID(cookies[0].Value)
+	if !ok {
+		t.Fatal("intent response set an invalid identity cookie")
+	}
+	h.mu.Lock()
+	x := h.players[id].X
+	h.mu.Unlock()
+	if x < 0.5 {
+		t.Fatalf("player moved left for a rightward intent: x=%v", x)
+	}
+}
+
+func TestIntentRejectsBadInput(t *testing.T) {
+	h := newTestHub(t)
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"missing y", `{"x":1}`},
+		{"unknown field", `{"x":1,"y":0,"z":1}`},
+		{"malformed", `{`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/intent", strings.NewReader(tt.body))
+			rec := httptest.NewRecorder()
+			h.intent(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+			}
+		})
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/intent", nil)
+	rec := httptest.NewRecorder()
+	h.intent(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+}
+
+func TestEventsSendsInitialState(t *testing.T) {
+	h := newTestHub(t)
+	server := httptest.NewServer(http.HandlerFunc(h.events))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("Content-Type = %q, want text/event-stream", got)
+	}
+
+	reader := bufio.NewReader(resp.Body)
+	eventLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(eventLine) != "event: state" {
+		t.Fatalf("first line = %q, want event: state", eventLine)
+	}
+	dataLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := strings.TrimSpace(strings.TrimPrefix(dataLine, "data: "))
+	var state State
+	if err := json.Unmarshal([]byte(payload), &state); err != nil {
+		t.Fatalf("invalid state payload %q: %v", payload, err)
+	}
+	if state.You == "" {
+		t.Fatal("initial state omitted the client identity")
+	}
+	if len(state.Players) != 1 || state.Players[0].ID != state.You {
+		t.Fatalf("unexpected players in initial state: %+v", state.Players)
+	}
+	if state.Radius != playerRadius {
+		t.Fatalf("radius = %v, want %v", state.Radius, playerRadius)
+	}
+}
+
+func TestBroadcastReachesSubscribers(t *testing.T) {
+	h := newTestHub(t)
+	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, initial := h.subscribe(id)
+	defer h.unsubscribe(ch)
+	var first State
+	if err := json.Unmarshal(initial, &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.You != id {
+		t.Fatalf("initial identity = %q, want %q", first.You, id)
+	}
+
+	h.broadcast()
+	select {
+	case payload := <-ch:
+		var next State
+		if err := json.Unmarshal(payload, &next); err != nil {
+			t.Fatal(err)
+		}
+		if next.You != "" {
+			t.Fatal("broadcast payload must not carry a per-client identity")
+		}
+		if len(next.Players) != 1 {
+			t.Fatalf("got %d players in broadcast, want 1", len(next.Players))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for broadcast")
+	}
+}
