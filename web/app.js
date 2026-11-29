@@ -106,11 +106,8 @@ function draw() {
   for (const player of state.players) {
     ctx.beginPath();
     ctx.arc(screenX(player.x), screenY(player.y), radius, 0, Math.PI * 2);
-    ctx.fillStyle = player.id === state.you ? "#4ade80" : "#60a5fa";
+    ctx.fillStyle = player.id === state.you ? "teal" : "#60a5fa";
     ctx.fill();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 2;
-    ctx.stroke();
   }
 }
 
