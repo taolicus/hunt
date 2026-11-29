@@ -66,30 +66,11 @@ function draw() {
   for (let row = firstRow; row < lastRow; row++) {
     for (let col = firstCol; col < lastCol; col++) {
       ctx.fillStyle = noiseColor(state.noise[row * cells + col]);
-      ctx.fillRect(screenX(col * state.cellSize), screenY(row * state.cellSize), cellPixels, cellPixels);
+      const left = Math.floor(screenX(col * state.cellSize));
+      const top = Math.floor(screenY(row * state.cellSize));
+      ctx.fillRect(left, top, Math.ceil(cellPixels) + 1, Math.ceil(cellPixels) + 1);
     }
   }
-
-  ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
-  ctx.lineWidth = 1;
-  for (let col = firstCol; col <= lastCol; col++) {
-    const x = screenX(col * state.cellSize);
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, size);
-    ctx.stroke();
-  }
-  for (let row = firstRow; row <= lastRow; row++) {
-    const y = screenY(row * state.cellSize);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(size, y);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = "#e2e8f0";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(screenX(0), screenY(0), state.worldSize * scale, state.worldSize * scale);
 
   const radius = state.radius * scale;
   for (const player of state.players) {
