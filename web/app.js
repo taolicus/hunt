@@ -6,7 +6,7 @@ const base = document.getElementById("joystick");
 const knob = document.getElementById("knob");
 const status = document.getElementById("status");
 
-const viewCells = 10; // grid cells visible across the canvas
+const viewCells = 16; // grid cells visible across the canvas
 const backgroundBlur = 16; // CSS pixels
 const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
 
