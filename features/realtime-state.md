@@ -40,8 +40,8 @@ viewport spans 10 grid cells and follows the local player: the camera centers on
 that player and is clamped so the viewport stays inside the world. Other players
 are drawn at their world offsets. Each visible cell is filled from the noise
 field using an indigo-to-purple-to-orange low/high range. No grid lines or world
-outline are drawn; cells are rendered offscreen and composited with a slight
-blur while players stay sharp. The client replaces the field whenever a snapshot
+outline are drawn; cells are rendered offscreen and composited with a blur while
+players stay sharp. The client replaces the field whenever a snapshot
 includes one, and redraws only when state or canvas size changes.
 The self circle is green and other players are blue. Input uses Pointer Events;
 the joystick recenters and sends a final zero vector on release.

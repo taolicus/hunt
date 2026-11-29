@@ -7,7 +7,7 @@ const knob = document.getElementById("knob");
 const status = document.getElementById("status");
 
 const viewCells = 10; // grid cells visible across the canvas
-const backgroundBlur = 3; // CSS pixels
+const backgroundBlur = 16; // CSS pixels
 const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
 
 let state = { you: "", players: [], radius: 0.4, worldSize: 32, cellSize: 1, noise: [] };
