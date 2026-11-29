@@ -22,8 +22,11 @@ import (
 
 const (
 	cookieName    = "perlin_id"
-	playerRadius  = 0.035
-	playerSpeed   = 0.35 // normalized canvas units per second
+	worldCells    = 32
+	cellSize      = 1.0 // world units per grid cell
+	worldSize     = worldCells * cellSize
+	playerRadius  = 0.4 // world units; the 0.8-unit diameter fits inside a cell
+	playerSpeed   = 6   // world units per second
 	tickInterval  = time.Second / 60
 	maxTickStep   = 100 * time.Millisecond
 	intentTimeout = 500 * time.Millisecond
@@ -45,9 +48,11 @@ type Player struct {
 }
 
 type State struct {
-	You     string   `json:"you,omitempty"`
-	Players []Player `json:"players"`
-	Radius  float64  `json:"radius"`
+	You       string   `json:"you,omitempty"`
+	Players   []Player `json:"players"`
+	Radius    float64  `json:"radius"`
+	WorldSize float64  `json:"worldSize"`
+	CellSize  float64  `json:"cellSize"`
 }
 
 type Hub struct {
@@ -103,7 +108,7 @@ func (h *Hub) newPlayerID() (string, error) {
 }
 
 // ensurePlayer returns the player ID for the request, issuing a signed cookie
-// and creating the player at the canvas center when needed.
+// and creating the player at the world center when needed.
 func (h *Hub) ensurePlayer(w http.ResponseWriter, r *http.Request) (string, error) {
 	id := ""
 	if cookie, err := r.Cookie(cookieName); err == nil {
@@ -124,7 +129,7 @@ func (h *Hub) ensurePlayer(w http.ResponseWriter, r *http.Request) (string, erro
 	h.mu.Lock()
 	created := false
 	if _, ok := h.players[id]; !ok {
-		h.players[id] = &Player{ID: id, X: 0.5, Y: 0.5, lastIntent: time.Now()}
+		h.players[id] = &Player{ID: id, X: worldSize / 2, Y: worldSize / 2, lastIntent: time.Now()}
 		created = true
 	}
 	h.mu.Unlock()
@@ -199,8 +204,8 @@ func (h *Hub) tick(now time.Time) {
 		}
 
 		oldX, oldY := player.X, player.Y
-		player.X = clamp(player.X+vx*playerSpeed*step.Seconds(), playerRadius, 1-playerRadius)
-		player.Y = clamp(player.Y+vy*playerSpeed*step.Seconds(), playerRadius, 1-playerRadius)
+		player.X = clamp(player.X+vx*playerSpeed*step.Seconds(), playerRadius, worldSize-playerRadius)
+		player.Y = clamp(player.Y+vy*playerSpeed*step.Seconds(), playerRadius, worldSize-playerRadius)
 		moved = moved || player.X != oldX || player.Y != oldY
 	}
 	h.mu.Unlock()
@@ -224,7 +229,13 @@ func (h *Hub) snapshotLocked(you string) State {
 		players = append(players, Player{ID: player.ID, X: player.X, Y: player.Y})
 	}
 	sort.Slice(players, func(i, j int) bool { return players[i].ID < players[j].ID })
-	return State{You: you, Players: players, Radius: playerRadius}
+	return State{
+		You:       you,
+		Players:   players,
+		Radius:    playerRadius,
+		WorldSize: worldSize,
+		CellSize:  cellSize,
+	}
 }
 
 func (h *Hub) subscribe(you string) (chan []byte, []byte) {
@@ -234,7 +245,12 @@ func (h *Hub) subscribe(you string) (chan []byte, []byte) {
 	h.subscribers[ch] = struct{}{}
 	payload, err := json.Marshal(h.snapshotLocked(you))
 	if err != nil {
-		payload = []byte(`{"players":[],"radius":0.035}`)
+		payload, _ = json.Marshal(State{
+			Players:   []Player{},
+			Radius:    playerRadius,
+			WorldSize: worldSize,
+			CellSize:  cellSize,
+		})
 	}
 	return ch, payload
 }

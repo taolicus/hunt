@@ -1,17 +1,23 @@
 const canvas = document.getElementById("world");
 const ctx = canvas.getContext("2d");
-const background = document.createElement("canvas");
-const bgCtx = background.getContext("2d");
 const base = document.getElementById("joystick");
 const knob = document.getElementById("knob");
 const status = document.getElementById("status");
 
-let state = { you: "", players: [], radius: 0.035 };
+const viewCells = 10; // grid cells visible across the canvas
+
+let state = { you: "", players: [], radius: 0.4, worldSize: 32, cellSize: 1 };
+let camera = { x: state.worldSize / 2, y: state.worldSize / 2 };
+let viewSpan = viewCells * state.cellSize;
 let vector = { x: 0, y: 0 };
 let sendTimer = null;
 let pointerId = null;
 let dirty = true;
 const knobRadius = 26;
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
 
 function resize() {
   const size = canvas.clientWidth;
@@ -19,40 +25,57 @@ function resize() {
   canvas.width = Math.round(size * dpr);
   canvas.height = Math.round(size * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  background.width = canvas.width;
-  background.height = canvas.height;
-  bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawGrid(size);
   dirty = true;
 }
 
-function drawGrid(size) {
-  bgCtx.fillStyle = "#111827";
-  bgCtx.fillRect(0, 0, size, size);
-
-  bgCtx.strokeStyle = "#1f2937";
-  bgCtx.lineWidth = 1;
-  for (let i = 1; i < 8; i++) {
-    const at = (size * i) / 8;
-    bgCtx.beginPath();
-    bgCtx.moveTo(at, 0);
-    bgCtx.lineTo(at, size);
-    bgCtx.stroke();
-    bgCtx.beginPath();
-    bgCtx.moveTo(0, at);
-    bgCtx.lineTo(size, at);
-    bgCtx.stroke();
-  }
+function updateCamera() {
+  const self = state.players.find((player) => player.id === state.you);
+  if (!self) return;
+  viewSpan = viewCells * state.cellSize;
+  const half = viewSpan / 2;
+  camera.x = clamp(self.x, half, Math.max(half, state.worldSize - half));
+  camera.y = clamp(self.y, half, Math.max(half, state.worldSize - half));
 }
 
 function draw() {
   const size = canvas.clientWidth;
-  ctx.drawImage(background, 0, 0, size, size);
+  const scale = size / viewSpan;
+  const screenX = (worldX) => size / 2 + (worldX - camera.x) * scale;
+  const screenY = (worldY) => size / 2 + (worldY - camera.y) * scale;
 
-  const radius = state.radius * size;
+  ctx.fillStyle = "#111827";
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = "#1f2937";
+  ctx.lineWidth = 1;
+  const cells = Math.round(state.worldSize / state.cellSize);
+  const firstCol = Math.max(0, Math.floor((camera.x - viewSpan / 2) / state.cellSize));
+  const lastCol = Math.min(cells, Math.ceil((camera.x + viewSpan / 2) / state.cellSize));
+  for (let col = firstCol; col <= lastCol; col++) {
+    const x = screenX(col * state.cellSize);
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, size);
+    ctx.stroke();
+  }
+  const firstRow = Math.max(0, Math.floor((camera.y - viewSpan / 2) / state.cellSize));
+  const lastRow = Math.min(cells, Math.ceil((camera.y + viewSpan / 2) / state.cellSize));
+  for (let row = firstRow; row <= lastRow; row++) {
+    const y = screenY(row * state.cellSize);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(screenX(0), screenY(0), state.worldSize * scale, state.worldSize * scale);
+
+  const radius = state.radius * scale;
   for (const player of state.players) {
     ctx.beginPath();
-    ctx.arc(player.x * size, player.y * size, radius, 0, Math.PI * 2);
+    ctx.arc(screenX(player.x), screenY(player.y), radius, 0, Math.PI * 2);
     ctx.fillStyle = player.id === state.you ? "#4ade80" : "#60a5fa";
     ctx.fill();
     ctx.strokeStyle = "#0f172a";
@@ -85,6 +108,9 @@ events.addEventListener("state", (event) => {
   if (next.you) state.you = next.you;
   if (next.players) state.players = next.players;
   if (next.radius) state.radius = next.radius;
+  if (next.worldSize) state.worldSize = next.worldSize;
+  if (next.cellSize) state.cellSize = next.cellSize;
+  updateCamera();
   dirty = true;
 });
 

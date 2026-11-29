@@ -64,6 +64,18 @@ func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
 	}
 }
 
+func TestWorldGridHasNearlyCellSizedPlayers(t *testing.T) {
+	if worldCells != 32 || cellSize != 1 {
+		t.Fatalf("world grid = %v cells of %v units, want 32 cells of 1 unit", worldCells, cellSize)
+	}
+	if worldSize != worldCells*cellSize {
+		t.Fatalf("worldSize = %v, want %v", worldSize, worldCells*cellSize)
+	}
+	if diameter := playerRadius * 2; diameter >= cellSize || diameter < cellSize*0.7 {
+		t.Fatalf("player diameter %v is not slightly smaller than cell %v", diameter, cellSize)
+	}
+}
+
 func TestTickMovesAndClamps(t *testing.T) {
 	h := newTestHub(t)
 	id, err := h.ensurePlayer(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
@@ -78,13 +90,13 @@ func TestTickMovesAndClamps(t *testing.T) {
 	h.mu.Lock()
 	x := h.players[id].X
 	h.mu.Unlock()
-	if x <= 0.5 {
+	if x <= worldSize/2 {
 		t.Fatalf("player did not move right: x=%v", x)
 	}
 
 	h.applyIntent(id, 1, 1)
 	h.mu.Lock()
-	h.players[id].X, h.players[id].Y = 0.99, 0.99
+	h.players[id].X, h.players[id].Y = worldSize-0.01, worldSize-0.01
 	h.mu.Unlock()
 	now = time.Now()
 	setLastTick(t, h, now, time.Second)
@@ -92,7 +104,7 @@ func TestTickMovesAndClamps(t *testing.T) {
 	h.mu.Lock()
 	gotX, gotY := h.players[id].X, h.players[id].Y
 	h.mu.Unlock()
-	limit := 1 - playerRadius
+	limit := worldSize - playerRadius
 	if gotX != limit || gotY != limit {
 		t.Fatalf("expected clamp at %v, got x=%v y=%v", limit, gotX, gotY)
 	}
@@ -116,7 +128,7 @@ func TestTickIgnoresStaleIntent(t *testing.T) {
 	h.mu.Lock()
 	x := h.players[id].X
 	h.mu.Unlock()
-	if x != 0.5 {
+	if x != worldSize/2 {
 		t.Fatalf("stale intent moved player: x=%v", x)
 	}
 }
@@ -145,7 +157,7 @@ func TestIntentEndpointMovesPlayer(t *testing.T) {
 	h.mu.Lock()
 	x := h.players[id].X
 	h.mu.Unlock()
-	if x < 0.5 {
+	if x < worldSize/2 {
 		t.Fatalf("player moved left for a rightward intent: x=%v", x)
 	}
 }
@@ -225,6 +237,13 @@ func TestEventsSendsInitialState(t *testing.T) {
 	if state.Radius != playerRadius {
 		t.Fatalf("radius = %v, want %v", state.Radius, playerRadius)
 	}
+	if state.WorldSize != worldSize || state.CellSize != cellSize {
+		t.Fatalf("world metadata = (%v, %v), want (%v, %v)",
+			state.WorldSize, state.CellSize, worldSize, cellSize)
+	}
+	if state.Players[0].X != worldSize/2 || state.Players[0].Y != worldSize/2 {
+		t.Fatalf("spawn position = (%v, %v), want world center", state.Players[0].X, state.Players[0].Y)
+	}
 }
 
 func TestBroadcastReachesSubscribers(t *testing.T) {
@@ -284,7 +303,7 @@ func TestTickBroadcastsMovement(t *testing.T) {
 		if next.You != "" {
 			t.Fatal("tick broadcast must not carry a per-client identity")
 		}
-		if len(next.Players) != 1 || next.Players[0].X <= 0.5 {
+		if len(next.Players) != 1 || next.Players[0].X <= worldSize/2 {
 			t.Fatalf("tick broadcast missed movement: %+v", next.Players)
 		}
 	case <-time.After(time.Second):
