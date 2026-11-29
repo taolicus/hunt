@@ -9,7 +9,7 @@ const blurControl = document.getElementById("blur");
 
 const viewCells = 32; // grid cells visible across the canvas
 const backgroundBlur = 16; // CSS pixels
-const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
+const noiseColors = [[59, 130, 246], [168, 85, 247], [239, 68, 68]];
 
 let blurEnabled = true;
 try {
