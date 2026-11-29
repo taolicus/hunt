@@ -4,8 +4,8 @@ The server is authoritative for player positions. Each browser receives a
 signed `perlin_id` cookie containing a random 16-byte ID. The signature uses a
 secret generated at process start, so identities do not survive restarts.
 
-The world is a 32x32 grid of 1-unit cells, 32 world units square. A player has
-radius 0.4 world units, so its 0.8-unit diameter fits inside a cell, and spawns
+The world is a 160x160 grid of 0.4-unit cells, 64 world units square. A player
+has radius 0.4 world units, so its 0.8-unit diameter spans two cells, and spawns
 at the world center. Positions and speed are in world units, independent of the
 client canvas. The client sends a normalized joystick vector to `POST /intent`
 about 20 times per second while dragging. The server caps the vector at unit
@@ -16,10 +16,10 @@ movement does not depend on intent arrival timing.
 
 Each cell has a perlin noise value normalized to `[0,1]` against the field's
 current minimum and maximum, from a seed generated at process start. The field
-has features about eight cells across and evolves
+has features about eight cells (3.2 world units) across and evolves
 along a time axis: the server resamples it every 250ms with a small step, so the
 pattern changes smoothly and pseudo-randomly over roughly 20 seconds. Each
-snapshot of the field carries all 1024 values in row-major order.
+snapshot of the field carries all 25,600 values in row-major order.
 
 Movement speed is scaled by the noise value of the cell the player occupies:
 full speed in `[0.3,0.7]`, a smooth ramp down to zero by `0.15` and `0.85`, and

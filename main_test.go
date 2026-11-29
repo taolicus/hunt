@@ -82,15 +82,16 @@ func TestEnsurePlayerIssuesSignedCookie(t *testing.T) {
 	}
 }
 
-func TestWorldGridHasNearlyCellSizedPlayers(t *testing.T) {
-	if worldCells != 32 || cellSize != 1 {
-		t.Fatalf("world grid = %v cells of %v units, want 32 cells of 1 unit", worldCells, cellSize)
+func TestWorldGridHasHalfPlayerSizedCells(t *testing.T) {
+	if worldCells != 160 || cellSize != 0.4 || worldSize != 64 {
+		t.Fatalf("world grid = %v cells of %v units (%v units square), want 160 cells of 0.4 units (64 units square)",
+			worldCells, cellSize, worldSize)
 	}
 	if worldSize != worldCells*cellSize {
 		t.Fatalf("worldSize = %v, want %v", worldSize, worldCells*cellSize)
 	}
-	if diameter := playerRadius * 2; diameter >= cellSize || diameter < cellSize*0.7 {
-		t.Fatalf("player diameter %v is not slightly smaller than cell %v", diameter, cellSize)
+	if diameter := playerRadius * 2; math.Abs(diameter-cellSize*2) > 1e-9 {
+		t.Fatalf("player diameter %v is not twice the cell size %v", diameter, cellSize)
 	}
 }
 

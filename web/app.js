@@ -10,7 +10,7 @@ const viewCells = 10; // grid cells visible across the canvas
 const backgroundBlur = 16; // CSS pixels
 const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
 
-let state = { you: "", players: [], radius: 0.4, worldSize: 32, cellSize: 1, noise: [] };
+let state = { you: "", players: [], radius: 0.4, worldSize: 64, cellSize: 0.4, noise: [] };
 let camera = { x: state.worldSize / 2, y: state.worldSize / 2 };
 let viewSpan = viewCells * state.cellSize;
 let vector = { x: 0, y: 0 };
