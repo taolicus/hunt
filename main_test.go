@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +75,59 @@ func TestWorldGridHasNearlyCellSizedPlayers(t *testing.T) {
 	}
 	if diameter := playerRadius * 2; diameter >= cellSize || diameter < cellSize*0.7 {
 		t.Fatalf("player diameter %v is not slightly smaller than cell %v", diameter, cellSize)
+	}
+}
+
+func TestGenerateNoiseGrid(t *testing.T) {
+	grid := generateNoiseGrid(42)
+	if len(grid) != worldCells*worldCells {
+		t.Fatalf("got %d noise cells, want %d", len(grid), worldCells*worldCells)
+	}
+
+	min, max := math.Inf(1), math.Inf(-1)
+	for i, value := range grid {
+		if math.IsNaN(value) || value < 0 || value > 1 {
+			t.Fatalf("cell %d has out-of-range noise %v", i, value)
+		}
+		if value < min {
+			min = value
+		}
+		if value > max {
+			max = value
+		}
+	}
+	if min > 0.001 || max < 0.999 {
+		t.Fatalf("grid spans %v..%v, want the full [0,1] range", min, max)
+	}
+	if !reflect.DeepEqual(grid, generateNoiseGrid(42)) {
+		t.Fatal("same seed produced different grids")
+	}
+	if reflect.DeepEqual(grid, generateNoiseGrid(43)) {
+		t.Fatal("different seeds produced identical grids")
+	}
+}
+
+func TestNoiseGridVariesSmoothly(t *testing.T) {
+	for seed := int64(0); seed < 10; seed++ {
+		grid := generateNoiseGrid(seed)
+		for y := 0; y < worldCells; y++ {
+			for x := 1; x < worldCells; x++ {
+				before := grid[y*worldCells+x-1]
+				after := grid[y*worldCells+x]
+				if math.Abs(after-before) > 0.25 {
+					t.Fatalf("seed %d: horizontal jump at (%d,%d): %v to %v", seed, x, y, before, after)
+				}
+			}
+		}
+		for x := 0; x < worldCells; x++ {
+			for y := 1; y < worldCells; y++ {
+				before := grid[(y-1)*worldCells+x]
+				after := grid[y*worldCells+x]
+				if math.Abs(after-before) > 0.25 {
+					t.Fatalf("seed %d: vertical jump at (%d,%d): %v to %v", seed, x, y, before, after)
+				}
+			}
+		}
 	}
 }
 
@@ -244,6 +299,9 @@ func TestEventsSendsInitialState(t *testing.T) {
 	if state.Players[0].X != worldSize/2 || state.Players[0].Y != worldSize/2 {
 		t.Fatalf("spawn position = (%v, %v), want world center", state.Players[0].X, state.Players[0].Y)
 	}
+	if len(state.Noise) != worldCells*worldCells {
+		t.Fatalf("initial state carried %d noise cells, want %d", len(state.Noise), worldCells*worldCells)
+	}
 }
 
 func TestBroadcastReachesSubscribers(t *testing.T) {
@@ -274,6 +332,9 @@ func TestBroadcastReachesSubscribers(t *testing.T) {
 		}
 		if len(next.Players) != 1 {
 			t.Fatalf("got %d players in broadcast, want 1", len(next.Players))
+		}
+		if next.Noise != nil {
+			t.Fatal("broadcast must omit the static noise grid")
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for broadcast")

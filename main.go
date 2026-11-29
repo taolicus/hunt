@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"log"
 	"math"
+	mathrand "math/rand"
 	"net/http"
 	"os"
 	"sort"
@@ -21,17 +23,18 @@ import (
 )
 
 const (
-	cookieName    = "perlin_id"
-	worldCells    = 32
-	cellSize      = 1.0 // world units per grid cell
-	worldSize     = worldCells * cellSize
-	playerRadius  = 0.4 // world units; the 0.8-unit diameter fits inside a cell
-	playerSpeed   = 6   // world units per second
-	tickInterval  = time.Second / 60
-	maxTickStep   = 100 * time.Millisecond
-	intentTimeout = 500 * time.Millisecond
-	channelSize   = 32
-	maxIntentBody = 1024
+	cookieName        = "perlin_id"
+	worldCells        = 32
+	cellSize          = 1.0 // world units per grid cell
+	worldSize         = worldCells * cellSize
+	playerRadius      = 0.4 // world units; the 0.8-unit diameter fits inside a cell
+	playerSpeed       = 6   // world units per second
+	noiseFeatureCells = 8   // grid cells per perlin feature
+	tickInterval      = time.Second / 60
+	maxTickStep       = 100 * time.Millisecond
+	intentTimeout     = 500 * time.Millisecond
+	channelSize       = 32
+	maxIntentBody     = 1024
 )
 
 //go:embed web
@@ -48,11 +51,12 @@ type Player struct {
 }
 
 type State struct {
-	You       string   `json:"you,omitempty"`
-	Players   []Player `json:"players"`
-	Radius    float64  `json:"radius"`
-	WorldSize float64  `json:"worldSize"`
-	CellSize  float64  `json:"cellSize"`
+	You       string    `json:"you,omitempty"`
+	Players   []Player  `json:"players"`
+	Radius    float64   `json:"radius"`
+	WorldSize float64   `json:"worldSize"`
+	CellSize  float64   `json:"cellSize"`
+	Noise     []float64 `json:"noise,omitempty"`
 }
 
 type Hub struct {
@@ -60,6 +64,7 @@ type Hub struct {
 	players      map[string]*Player
 	subscribers  map[chan []byte]struct{}
 	cookieSecret []byte
+	noise        []float64
 	lastTick     time.Time
 }
 
@@ -68,10 +73,15 @@ func newHub() (*Hub, error) {
 	if _, err := rand.Read(secret); err != nil {
 		return nil, fmt.Errorf("generate cookie secret: %w", err)
 	}
+	seedBytes := make([]byte, 8)
+	if _, err := rand.Read(seedBytes); err != nil {
+		return nil, fmt.Errorf("generate world seed: %w", err)
+	}
 	return &Hub{
 		players:      make(map[string]*Player),
 		subscribers:  make(map[chan []byte]struct{}),
 		cookieSecret: secret,
+		noise:        generateNoiseGrid(int64(binary.LittleEndian.Uint64(seedBytes))),
 		lastTick:     time.Now(),
 	}, nil
 }
@@ -161,6 +171,96 @@ func clamp(value, min, max float64) float64 {
 	return value
 }
 
+// perlin is a seeded 2D gradient-noise generator.
+type perlin struct {
+	perm [512]int
+}
+
+func newPerlin(seed int64) *perlin {
+	r := mathrand.New(mathrand.NewSource(seed))
+	values := make([]int, 256)
+	for i := range values {
+		values[i] = i
+	}
+	r.Shuffle(len(values), func(i, j int) {
+		values[i], values[j] = values[j], values[i]
+	})
+	var p perlin
+	for i := range p.perm {
+		p.perm[i] = values[i&255]
+	}
+	return &p
+}
+
+func perlinFade(t float64) float64 {
+	return t * t * t * (t*(t*6-15) + 10)
+}
+
+func perlinLerp(a, b, t float64) float64 {
+	return a + t*(b-a)
+}
+
+func perlinGrad(hash int, x, y float64) float64 {
+	switch hash & 3 {
+	case 0:
+		return x + y
+	case 1:
+		return -x + y
+	case 2:
+		return x - y
+	default:
+		return -x - y
+	}
+}
+
+func (p *perlin) noise2D(x, y float64) float64 {
+	x0 := math.Floor(x)
+	y0 := math.Floor(y)
+	xi := int(x0) & 255
+	yi := int(y0) & 255
+	xf := x - x0
+	yf := y - y0
+	u := perlinFade(xf)
+	v := perlinFade(yf)
+
+	aa := p.perm[p.perm[xi]+yi]
+	ab := p.perm[p.perm[xi]+yi+1]
+	ba := p.perm[p.perm[xi+1]+yi]
+	bb := p.perm[p.perm[xi+1]+yi+1]
+	x1 := perlinLerp(perlinGrad(aa, xf, yf), perlinGrad(ba, xf-1, yf), u)
+	x2 := perlinLerp(perlinGrad(ab, xf, yf-1), perlinGrad(bb, xf-1, yf-1), u)
+	return perlinLerp(x1, x2, v)
+}
+
+// generateNoiseGrid returns one normalized [0,1] perlin value per world cell,
+// row-major from the world's top-left corner.
+func generateNoiseGrid(seed int64) []float64 {
+	p := newPerlin(seed)
+	raw := make([]float64, worldCells*worldCells)
+	min, max := math.Inf(1), math.Inf(-1)
+	for y := 0; y < worldCells; y++ {
+		for x := 0; x < worldCells; x++ {
+			value := p.noise2D(float64(x)/noiseFeatureCells, float64(y)/noiseFeatureCells)
+			raw[y*worldCells+x] = value
+			if value < min {
+				min = value
+			}
+			if value > max {
+				max = value
+			}
+		}
+	}
+	span := max - min
+	for i, value := range raw {
+		if span == 0 {
+			raw[i] = 0.5
+			continue
+		}
+		raw[i] = clamp((value-min)/span, 0, 1)
+	}
+	return raw
+}
+
 func (h *Hub) applyIntent(id string, vx, vy float64) {
 	if math.IsNaN(vx) || math.IsNaN(vy) || math.IsInf(vx, 0) || math.IsInf(vy, 0) {
 		return
@@ -223,19 +323,23 @@ func (h *Hub) runTicker() {
 	}
 }
 
-func (h *Hub) snapshotLocked(you string) State {
+func (h *Hub) snapshotLocked(you string, includeNoise bool) State {
 	players := make([]Player, 0, len(h.players))
 	for _, player := range h.players {
 		players = append(players, Player{ID: player.ID, X: player.X, Y: player.Y})
 	}
 	sort.Slice(players, func(i, j int) bool { return players[i].ID < players[j].ID })
-	return State{
+	state := State{
 		You:       you,
 		Players:   players,
 		Radius:    playerRadius,
 		WorldSize: worldSize,
 		CellSize:  cellSize,
 	}
+	if includeNoise {
+		state.Noise = h.noise
+	}
+	return state
 }
 
 func (h *Hub) subscribe(you string) (chan []byte, []byte) {
@@ -243,13 +347,14 @@ func (h *Hub) subscribe(you string) (chan []byte, []byte) {
 	defer h.mu.Unlock()
 	ch := make(chan []byte, channelSize)
 	h.subscribers[ch] = struct{}{}
-	payload, err := json.Marshal(h.snapshotLocked(you))
+	payload, err := json.Marshal(h.snapshotLocked(you, true))
 	if err != nil {
 		payload, _ = json.Marshal(State{
 			Players:   []Player{},
 			Radius:    playerRadius,
 			WorldSize: worldSize,
 			CellSize:  cellSize,
+			Noise:     h.noise,
 		})
 	}
 	return ch, payload
@@ -267,7 +372,7 @@ func (h *Hub) unsubscribe(ch chan []byte) {
 func (h *Hub) broadcast() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	payload, err := json.Marshal(h.snapshotLocked(""))
+	payload, err := json.Marshal(h.snapshotLocked("", false))
 	if err != nil {
 		return
 	}

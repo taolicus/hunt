@@ -5,8 +5,9 @@ const knob = document.getElementById("knob");
 const status = document.getElementById("status");
 
 const viewCells = 10; // grid cells visible across the canvas
+const noiseColors = [[30, 58, 138], [134, 25, 143], [154, 52, 18]];
 
-let state = { you: "", players: [], radius: 0.4, worldSize: 32, cellSize: 1 };
+let state = { you: "", players: [], radius: 0.4, worldSize: 32, cellSize: 1, noise: [] };
 let camera = { x: state.worldSize / 2, y: state.worldSize / 2 };
 let viewSpan = viewCells * state.cellSize;
 let vector = { x: 0, y: 0 };
@@ -17,6 +18,15 @@ const knobRadius = 26;
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
+}
+
+function noiseColor(value) {
+  const v = Number.isFinite(value) ? clamp(value, 0, 1) : 0.5;
+  const lower = v < 0.5 ? noiseColors[0] : noiseColors[1];
+  const upper = v < 0.5 ? noiseColors[1] : noiseColors[2];
+  const t = v < 0.5 ? v * 2 : (v - 0.5) * 2;
+  const channels = lower.map((from, i) => Math.round(from + (upper[i] - from) * t));
+  return `rgb(${channels[0]}, ${channels[1]}, ${channels[2]})`;
 }
 
 function resize() {
@@ -46,11 +56,22 @@ function draw() {
   ctx.fillStyle = "#111827";
   ctx.fillRect(0, 0, size, size);
 
-  ctx.strokeStyle = "#1f2937";
-  ctx.lineWidth = 1;
   const cells = Math.round(state.worldSize / state.cellSize);
   const firstCol = Math.max(0, Math.floor((camera.x - viewSpan / 2) / state.cellSize));
   const lastCol = Math.min(cells, Math.ceil((camera.x + viewSpan / 2) / state.cellSize));
+  const firstRow = Math.max(0, Math.floor((camera.y - viewSpan / 2) / state.cellSize));
+  const lastRow = Math.min(cells, Math.ceil((camera.y + viewSpan / 2) / state.cellSize));
+  const cellPixels = state.cellSize * scale;
+
+  for (let row = firstRow; row < lastRow; row++) {
+    for (let col = firstCol; col < lastCol; col++) {
+      ctx.fillStyle = noiseColor(state.noise[row * cells + col]);
+      ctx.fillRect(screenX(col * state.cellSize), screenY(row * state.cellSize), cellPixels, cellPixels);
+    }
+  }
+
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
+  ctx.lineWidth = 1;
   for (let col = firstCol; col <= lastCol; col++) {
     const x = screenX(col * state.cellSize);
     ctx.beginPath();
@@ -58,8 +79,6 @@ function draw() {
     ctx.lineTo(x, size);
     ctx.stroke();
   }
-  const firstRow = Math.max(0, Math.floor((camera.y - viewSpan / 2) / state.cellSize));
-  const lastRow = Math.min(cells, Math.ceil((camera.y + viewSpan / 2) / state.cellSize));
   for (let row = firstRow; row <= lastRow; row++) {
     const y = screenY(row * state.cellSize);
     ctx.beginPath();
@@ -68,7 +87,7 @@ function draw() {
     ctx.stroke();
   }
 
-  ctx.strokeStyle = "#475569";
+  ctx.strokeStyle = "#e2e8f0";
   ctx.lineWidth = 2;
   ctx.strokeRect(screenX(0), screenY(0), state.worldSize * scale, state.worldSize * scale);
 
@@ -110,6 +129,7 @@ events.addEventListener("state", (event) => {
   if (next.radius) state.radius = next.radius;
   if (next.worldSize) state.worldSize = next.worldSize;
   if (next.cellSize) state.cellSize = next.cellSize;
+  if (next.noise) state.noise = next.noise;
   updateCamera();
   dirty = true;
 });

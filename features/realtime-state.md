@@ -14,6 +14,11 @@ are ignored. A 60Hz server tick integrates `speed * min(elapsed, 100ms)` for
 each player with a live intent and clamps the result inside the world, so
 movement does not depend on intent arrival timing.
 
+Each cell has a static perlin noise value normalized to `[0,1]` from a seed
+generated at process start. The field has features about eight cells across and
+is generated once per hub. The initial SSE snapshot carries all 1024 values in
+row-major order; later snapshots omit the static field.
+
 `GET /events` is an SSE stream. The first `state` event includes `you` and the
 current player list; later `state` events omit `you` and broadcast all
 positions whenever a tick moves a player. Every snapshot carries `worldSize`,
@@ -24,8 +29,10 @@ written every 15 seconds.
 The embedded page renders a square canvas with a DOM joystick outside it. The
 viewport spans 10 grid cells and follows the local player: the camera centers on
 that player and is clamped so the viewport stays inside the world. Other players
-are drawn at their world offsets, and the visible grid and world boundary are
-drawn each frame. The canvas redraws only when state or canvas size changes.
+are drawn at their world offsets. Each visible cell is filled from the noise
+field using an indigo-to-purple-to-orange low/high range, with grid lines and the
+world boundary overlaid. The canvas redraws only when state or canvas size
+changes.
 The self circle is green and other players are blue. Input uses Pointer Events;
 the joystick recenters and sends a final zero vector on release.
 
@@ -35,4 +42,5 @@ the joystick recenters and sends a final zero vector on release.
 - Idle players are not evicted.
 - There is no client-side interpolation; smoothness depends on frequent SSE
   snapshots arriving while players move.
-- Perlin noise is not used; the name is currently only the project name.
+- The perlin grid does not affect movement yet; the speed response is pending
+  review.
