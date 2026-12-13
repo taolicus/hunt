@@ -563,6 +563,6 @@ func main() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	log.Printf("perlin listening on %s", addr)
+	log.Printf("server listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
